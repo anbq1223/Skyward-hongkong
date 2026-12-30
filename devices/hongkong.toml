@@ -1,0 +1,78 @@
+# Xiaomi 18 Pro, China. Based on the stock OS4.0.37.0.XFRCNXM images.
+# The primary digitizer is selected by name, independent of event order.
+[device]
+codename = "hongkong"
+brand = "Xiaomi"
+model = "Xiaomi 18 Pro"
+ab = true
+serve_wake_locks = true
+soc = { hans = "SM8950", hant = "SM8950", en = "SM8950" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+# persist.sys.miui_resolution in the stock recovery properties.
+[display]
+width = 1120
+height = 2436
+density = 480
+
+[touch]
+input_name = "Xiaomi_Touch_Input_0"
+
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+load = ["xiaomi_touch", "goodix_core_9926", "goodix_core"]
+
+[firmware]
+partition = "modem"
+
+[partitions]
+mounted = ["persist"]
+
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+optional = true
+
+[[service]]
+path = "/odm/bin/touch_report_debug"
+libraries = [
+    "/odm/lib64",
+    "/vendor/lib64",
+    "/mnt/system/system/lib64",
+    "/mnt/system_ext/lib64",
+    "/system/lib64",
+]
+user = "root"
+groups = ["root", "system", "input", "uhid"]
+optional = true
+
+# ro.hardware.wlan.chip and the matching vendor Wi-Fi configuration.
+[wlan]
+modules = ["qca_cld3_fig_v2"]
+writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+firmware = [
+    { name = "wlan/qca_cld/fig_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/fig_v2/WCNSS_qcom_cfg.ini" },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+[haptics]
+resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
+strength = { lightest = 0.20, strongest = 0.50 }
+
+[update]
+server = "https://update.miui.com/updates/miotaV3.php"
+
+# The packer checks this independently of the OTA query version.
+[image_base]
+version = "OS4.0.37.0.XFRCNXM"
+track = "stable"
+partition = "vendor_boot"
+sha256 = "43c844506bebb2919e91fda7971ffb2d76fd407b792e75ef46251cbe3125ac56"
