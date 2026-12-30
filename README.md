@@ -4,11 +4,12 @@
 
 适用于国行小米 18 Pro（`hongkong`）的非官方 Recovery。支持解密内部存储、管理文件、安装系统全量包和 Root 模块，背屏可同步显示任务进度。
 
-[使用说明](#使用说明) · [系统更新](#系统更新与快照) · [Root 和模块](#root-和模块) · [本地构建](#本地构建) · [验证与恢复](#验证与恢复) · [开源许可](#开源与致谢)
+[使用说明](#使用说明) · [系统更新](#系统更新与快照) · [Root 和模块](#root-和模块) · [首次打包 IMG](#本地构建) · [Windows 教程](#windows) · [更换底包](#更换系统版本) · [验证与恢复](#验证与恢复) · [开源许可](#开源与致谢)
 
 | 适配项 | R6 |
 | --- | --- |
-| 系统版本 | Android 17 · `OS4.0.37.0.XFRCNXM` |
+| 开发参考版本 | Android 17 · `OS4.0.37.0.XFRCNXM` |
+| 打包范围 | `hongkong` 新旧系统中结构兼容的原厂 `vendor_boot.img` |
 | 目标分区 | `vendor_boot`，A/B 双槽 |
 | 镜像大小 | 128 MiB（134217728 字节） |
 
@@ -58,36 +59,161 @@
 
 ## 本地构建
 
-[Windows](#windows) 和 [Ubuntu](#ubuntu) 脚本都调用 [scripts/package.py](scripts/package.py)，在电脑上完成编译、打包和校验，不会刷写手机。
+**只想打包 IMG？** 第一次下载源码，请先[准备原厂镜像](#准备原厂镜像)，再按 [Windows](#windows) 或 [Ubuntu](#ubuntu) 的步骤操作。已经在这个目录成功编译过，只想换一个系统版本，可以直接看[更换系统版本](#更换系统版本)。
+
+整个过程在电脑上完成，无需连接手机。`vendor_boot` 文件夹存放你提供的原厂镜像，`target` 文件夹存放生成的 Skyward 镜像。请另存一份原厂文件，留作恢复用。
+
+**Root 组件只需下载一次。** Windows 和 Ubuntu 都把 7 个组件保存在项目根目录的 `root-assets/`，与 `build.cmd`、`build.sh` 同级。正常打包时只下载缺少的文件，看到 `(local)` 表示已从本地读取并校验。旧版保存在 `target/root-assets/` 的有效文件会在首次使用时自动迁移。
+
+清理 `target/` 不会删除已迁移的组件，但会删除编译好的程序，下一次需要完整编译。换电脑时把 `root-assets/` 一起带过去，就能继续复用。该目录不随 Git 或纯源码 ZIP 分发。
 
 ### 准备原厂镜像
 
-从 `OS4.0.37.0.XFRCNXM` 官方全量包中提取原厂 `vendor_boot.img`，在项目根目录创建 `vendor_boot` 文件夹，将文件放到 `vendor_boot/vendor_boot.img`。源码包不含原厂镜像。
-
-打包器按[机型配置](devices/hongkong.toml)检查文件大小、分片布局和摘要。其他系统版本的镜像会被拒绝。下方是**原厂输入文件**的 SHA-256。
+1. 在仓库首页点击 **Code → Download ZIP**，将整个压缩包解压到电脑。打开能同时看到 `build.cmd`、`build.sh` 和 `Cargo.toml` 的文件夹，后文称它为“项目根目录”。
+2. 找到**准备运行这个 Recovery 的系统版本**对应的国行小米 18 Pro（`hongkong`）官方完整固件。若解压后有 `images/vendor_boot.img`，直接取这个文件。若只有 `payload.bin`，按下方步骤提取。
+3. 在项目根目录新建 `vendor_boot` 文件夹，把原厂文件放进去，文件名保持为 `vendor_boot.img`。Windows 资源管理器中打开“查看 → 显示 → 文件扩展名”，防止文件被命名为 `vendor_boot.img.img`。
 
 ```text
-43c844506bebb2919e91fda7971ffb2d76fd407b792e75ef46251cbe3125ac56
+Skyward-hongkong/
+├── build.cmd
+├── build.sh
+├── Cargo.toml
+├── scripts/
+└── vendor_boot/
+    └── vendor_boot.img
 ```
+
+<details>
+<summary>Windows 下如何从 payload.bin 提取 vendor_boot.img</summary>
+
+从官方全量 ZIP 中解压出 `payload.bin`。从 [payload-dumper-go 发布页](https://github.com/ssut/payload-dumper-go/releases) 下载适合 Windows x64 的压缩包。把解压得到的 `payload-dumper-go.exe` 和 `payload.bin` 放到同一个空文件夹，在这个文件夹的地址栏输入 `powershell` 并回车，运行下面这条命令。
+
+```powershell
+.\payload-dumper-go.exe -p vendor_boot -o .\extracted .\payload.bin
+```
+
+将 `extracted\vendor_boot.img` 放到项目的 `vendor_boot` 文件夹。关闭提取窗口，接下来的命令在项目根目录执行。
+
+</details>
+
+新旧系统均可作为打包来源，前提是机型和镜像结构兼容。脚本要求 128 MiB 的 `vendor_boot` v4 镜像、4096 字节页面、唯一的 LZ4 Recovery 分片和受支持的 AVB 元数据。脚本会检查机型、分区名和镜像内的摘要。**不要把 `boot.img`、`init_boot.img` 或已经打包过的 Skyward 镜像改名后放进去。**
 
 ### Windows
 
-在 x86_64 主机上安装 Python 3.11 或更新版本、Rustup、Android NDK r29 和主机链接工具。使用 MSVC 时需安装 Visual Studio Build Tools 的 C++ 桌面开发组件。按实际路径修改 NDK 目录，在项目根目录打开 PowerShell。
+以下步骤适用于 Windows 10 / 11 x64 与 PowerShell 5.1。按顺序操作，遇到错误先看[常见报错](#常见报错)。只复制代码框内的命令，不需要输入 `PS C:\...>`。
+
+#### 1. 安装编译工具
+
+| 顺序 | 下载 | 安装时怎么选 |
+| --- | --- | --- |
+| 1 | [Python for Windows](https://www.python.org/downloads/windows/) | 推荐 Python 3.13 的 64 位安装包，最低要求 3.11。使用传统安装器时勾选 **Add python.exe to PATH**。 |
+| 2 | [Visual Studio Build Tools](https://visualstudio.microsoft.com/zh-hans/visual-cpp-build-tools/) | 选择“使用 C++ 的桌面开发”，保留 MSVC x64/x86 编译工具和 Windows SDK，等待安装完成。 |
+| 3 | [Rustup](https://rustup.rs/) | 运行 `rustup-init.exe`，选择默认安装。下面使用 Windows 的 MSVC 工具链。 |
+| 4 | [Android NDK r29](https://github.com/android/ndk/releases/tag/r29) | 下载 `android-ndk-r29-windows.zip`，解压到 `C:\Android`。找到里面直接包含 `toolchains` 文件夹的那一级目录。 |
+
+安装完成后关闭旧终端。在资源管理器打开**项目根目录**，点击地址栏，输入 `powershell` 并回车。接下来的步骤都在这个窗口操作。
+
+```powershell
+Test-Path .\build.cmd
+Test-Path .\vendor_boot\vendor_boot.img
+python --version
+rustup --version
+```
+
+前两行都要得到 `True`，后两行应显示版本号。前两行出现 `False` 时，先核对打开的文件夹和原厂文件名。
+
+#### 2. 安装项目依赖
+
+第一次在这个项目里编译需要联网。逐行执行，等每条命令结束再继续。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install lz4==4.4.5
+rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal --component clippy --target aarch64-linux-android
+```
+
+第一行创建 `.venv`，第二行将压缩库装到项目自己的 Python 环境。`build.cmd` 会自动选用这个环境，无需激活。第三行安装 Rust 编译器和 Android ARM64 标准库。已有工具的电脑无需重复安装。
+
+#### 3. 告诉脚本工具装在哪里
+
+下面的第一行要和你实际解压的 NDK 目录一致。例如你解压到了 `D:\Tools\android-ndk-r29`，就把引号内的内容换成这个路径。**不要把 `toolchains` 或 `bin` 写进第一行。**
 
 ```powershell
 $env:ANDROID_NDK_HOME = "C:\Android\android-ndk-r29"
-rustup toolchain install 1.100.0 --component clippy --target aarch64-linux-android
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install lz4==4.4.5
+$env:RUSTUP_TOOLCHAIN = "1.100.0-x86_64-pc-windows-msvc"
+$ndkBin = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\bin"
+Test-Path "$ndkBin\clang.exe"
+Test-Path "$ndkBin\llvm-ar.exe"
+rustc -vV
+cargo --version
+```
+
+两项 `Test-Path` 应返回 `True`，`rustc -vV` 应显示 `host: x86_64-pc-windows-msvc`。这些环境变量只在当前窗口有效。下次重新打开 PowerShell 做完整编译，从本步开始。
+
+#### 4. 生成 IMG
+
+先运行下面这条命令，确认脚本能识别原厂文件。
+
+```powershell
 .\build.cmd --check
+```
+
+看到 `Stock OK: hongkong`、原厂摘要和 `Planned output` 后，继续运行下面这条**正式打包命令**。`--check` 只检查原厂文件，不生成 IMG，也不会检查 Rust 和 NDK。
+
+```powershell
 .\build.cmd
 ```
 
-### Ubuntu
+脚本会下载缺少的组件，编译 Recovery 和 `system-init`，替换原厂 Recovery 分片，再回读成品。看到 `Verified Magisk.apk` 只表示该组件已就绪。请等到最后出现 **`Verified:` 后跟完整的 IMG 路径** 和 `Checksum:`，再打开产物目录。
 
-在 Ubuntu 24.04 x86_64 上安装 Rustup 和 Android NDK r29。按实际路径修改 NDK 目录，在项目根目录执行以下命令。
+```powershell
+explorer.exe .\target
+```
+
+**到这里 Windows 首次打包就完成了。** 找到以 `-vendor_boot.img` 结尾的文件。旁边的 `.img.sha256` 是校验文本，不用刷入手机。默认文件名包含原厂构建号和原厂 SHA-256 的前 12 位。构建号可能比完整系统版本名短，读不到时显示 `unknown`。
+
+以本项目的参考底包为例，成品路径如下。
+
+```text
+target/Skyward-hongkong-OS4.0.37.0.XFRCN-43c844506beb-vendor_boot.img
+target/Skyward-hongkong-OS4.0.37.0.XFRCN-43c844506beb-vendor_boot.img.sha256
+```
+
+### 更换系统版本
+
+**同一台手机升级或降级后，请使用目标系统对应的原厂镜像重新打包。** 不要把上一个系统版本生成的成品直接刷到另一个版本。打包器会根据这次提供的文件记录构建号和 SHA-256，无需编辑 `devices/hongkong.toml`。
+
+1. 先把旧的原厂文件单独备份，再把新选定的原厂镜像放到 `vendor_boot/vendor_boot.img`。
+2. 如果之前已经在这个目录完整编译成功、没有修改 Rust 源码，并保留了 `target`，在项目根目录执行下方对应的一条命令。这个过程仍然需要 Python 和 lz4，无需重新配置 NDK 或 Rust。
+3. 到 `target` 找本次生成的 IMG。打包脚本保留旧成品。相同底包再次打包时，用 `--out` 另取一个文件名。
+
+**Windows PowerShell**
+
+```powershell
+.\build.cmd --from-binaries --offline
+```
+
+**Ubuntu**
 
 ```sh
+sh build.sh --from-binaries --offline
+```
+
+刚下载的源码 ZIP 不含 `target`。如果换了项目目录、删除了编译产物或改了 Rust 源码，请走完整编译流程。若想保留多个原厂文件，可以通过 `--stock` 选择输入，同时指定新的输出名，例如在 Windows 上运行下面的命令。
+
+```powershell
+.\build.cmd --from-binaries --offline --stock "D:\ROM\vendor_boot.img" --out ".\target\repack-02.img"
+```
+
+> [!IMPORTANT]
+> 打包检查能发现机型不符、镜像损坏和部分布局变化，无法证明文件来自小米，也无法保证每个系统版本都能正常启动、解密或驱动硬件。重建 AVB 摘要不会赋予镜像厂商签名。手动安装或恢复 Root 另有 `boot` 和 `init_boot` 版本检查，当前对应 `OS4.0.37.0.XFRCNXM`。其他版本即使能生成 IMG，也可能无法用内置工具安装或恢复 Root。
+
+### Ubuntu
+
+在 Ubuntu 24.04 x86_64 上安装 [Rustup](https://rustup.rs/)，下载 [NDK r29 的 Linux 压缩包](https://github.com/android/ndk/releases/tag/r29) 并解压。按[准备原厂镜像](#准备原厂镜像)放好文件，在项目根目录打开终端。若 NDK 解压到了其他位置，修改 `export` 那行的路径。
+
+```sh
+sudo apt-get update
 sudo apt-get install build-essential pkg-config python3-venv
 export ANDROID_NDK_HOME="$HOME/Android/android-ndk-r29"
 rustup toolchain install 1.100.0 --component clippy --target aarch64-linux-android
@@ -97,50 +223,46 @@ sh build.sh --check
 sh build.sh
 ```
 
-### 构建产物
+第一次编译需要联网。最终输出 `Verified:` 后，在 `target/` 中找到 IMG 和同名的 `.sha256`。新开终端做完整编译时，记得重新设置 `ANDROID_NDK_HOME`。
 
-首次构建需要联网下载依赖。`--check` 只检查原厂输入和机型。完整构建会编译 `skyward` 和 `system-init`，替换 Recovery 分片，并校验其余分片、设备树、启动配置、AVB 摘要和镜像内的组件。重建摘要不会赋予镜像厂商签名。
+### 常见报错
 
-默认生成以下两个文件。重复构建时用 `--out` 指定新文件名，脚本会保留已有产物。
+优先看第一条具体错误。最后的 `exit status 101` 只是 Cargo 报告编译失败，前面通常有失败原因。
 
-```text
-target/Skyward-hongkong-OS4.0.37.0.XFRCNXM-vendor_boot.img
-target/Skyward-hongkong-OS4.0.37.0.XFRCNXM-vendor_boot.img.sha256
-```
-
-| 参数 | 作用 |
+| 提示 | 解决方法 |
 | --- | --- |
-| `--stock PATH` | 指定同版本原厂镜像的位置。 |
+| 无法识别 `build.cmd` | 在项目根目录运行 `.\build.cmd`，注意前面的点和反斜杠。 |
+| `rustup`、`cargo` 或 `rustc` 无法识别 | 安装 Rustup 后重新打开 PowerShell。用 `where.exe rustup` 检查能否找到它。若已有独立 Rust 安装且没有 Rustup，请勿混用两套环境。 |
+| `dlltool could not create import library`、`CreateProcess` | 运行 `rustc -vV` 和 `where.exe rustc`。若显示 `windows-gnu`，重新打开没有临时 MinGW 配置的 PowerShell，按 Windows 第 1 至 3 步安装并选用 MSVC。确保 Rustup 管理的 `rustc.exe` 排在旧工具链前面。 |
+| `link.exe` 找不到或 `LNK1104` 提示缺少系统库 | 打开 Visual Studio Installer，选择“修改”，补装“使用 C++ 的桌面开发”和 Windows SDK，再重开终端。 |
+| `Android NDK tools missing` | 检查 NDK 是否多解压了一层。以直接包含 `toolchains` 的目录为准，直到 Windows 第 3 步两次检查都返回 `True`。 |
+| `.venv\Scripts\python.exe` 不存在或缺少 `lz4` | 在当前项目根目录重新执行 Windows 第 2 步的前两行。移动项目后请重新创建虚拟环境。 |
+| `missing stock vendor_boot`、机型或布局错误 | 核对文件名、机型、版本和原厂来源。若结构发生变化，请保留原厂镜像，停止打包，避免强行写入。 |
+| `Missing skyward binary` 或 `Missing system-init binary` | 当前目录缺少完整编译产物。去掉 `--from-binaries` 和 `--offline`，按完整编译步骤重新打包。 |
+| `root-assets` 缺少文件 | 在项目根目录运行 `python scripts/root_assets.py`（Ubuntu 用 `python3`）补齐组件，无需重新编译。若出现 `SHA-256 mismatch`，先移走提示中点名的文件，再重新运行。 |
+| `use --out` 或目标已存在 | IMG 或同名 `.sha256` 已存在。使用新名字，例如 `.\build.cmd --out .\target\repack-03.img`。 |
+| 找不到 `repack.img` | 它是手动指定的示例文件名。以最后一行 `Verified:` 指向的文件为准。没看到成功提示时，先排查前面的错误。 |
+
+### 可选参数和源码归档
+
+[Windows 入口](build.cmd) 和 [Ubuntu 入口](build.sh) 都调用 [scripts/package.py](scripts/package.py)。下列参数按需要选用。
+
+| 参数 | 用途 |
+| --- | --- |
+| `--check` | 只检查原厂镜像和机型配置，显示计划输出路径。 |
+| `--stock PATH` | 从其他位置读取原厂 `vendor_boot.img`。 |
 | `--out PATH` | 指定新的输出路径，文件名以 `.img` 结尾。 |
-| `--cached-assets` | 从 `target/root-assets` 读取并校验已缓存的 Root 组件。 |
-| `--offline` | 使用本地 Cargo 依赖和已缓存的 Root 组件。 |
-| `--from-binaries` | 跳过编译，复用上一次构建的程序。修改 Rust 源码后请去掉此参数。 |
+| `--cached-assets` | 只使用项目根目录 `root-assets/` 中的 Root 组件，缺少文件时停止。Cargo 仍可联网。 |
+| `--offline` | 使用本地组件和 Cargo 依赖，默认仍会编译。 |
+| `--from-binaries` | 跳过编译，复用 `target/aarch64-linux-android/release/skyward` 和 `target/system-init/aarch64-linux-android/release/system-init`。 |
 
-### 离线复打包与源码归档
+打包入口会自动调用 [tools/verify-release.py](tools/verify-release.py) 回读镜像，检查原厂分片、设备树、启动参数、AVB 摘要及打入的程序和组件。成品里的机型配置会记录本次输入文件的 SHA-256，成品旁边的 `.sha256` 记录输出文件的 SHA-256。
 
-完整构建一次后，可复用已有程序和组件。以下命令依次生成 `target/repack.img`、回读校验镜像、打包源码。只需源码包时，可单独执行最后一行。
-
-**Windows PowerShell**
-
-```powershell
-.\build.cmd --from-binaries --offline --out target/repack.img
-.\.venv\Scripts\python.exe tools/verify-release.py target/repack.img --stock vendor_boot/vendor_boot.img
-python tools/source-archive.py
-```
-
-**Ubuntu**
-
-```sh
-sh build.sh --from-binaries --offline --out target/repack.img
-.venv/bin/python tools/verify-release.py target/repack.img --stock vendor_boot/vendor_boot.img
-python3 tools/source-archive.py
-```
-
-源码包默认生成在 `target/Skyward-hongkong-source.zip`。已有同名文件时，用 `--out` 指定新的 ZIP 路径。
+**只要源码 ZIP 时**，在项目根目录运行 `python tools/source-archive.py`（Ubuntu 使用 `python3`）。默认生成 `target/Skyward-hongkong-source.zip`，不包含原厂镜像、编译产物或缓存。已有同名文件时，追加 `--out target/source-02.zip` 指定新文件名。
 
 ## 验证与恢复
 
-R6 在 ARM64 模拟环境中通过 697 项测试，覆盖安装包识别、界面交互、槽位判断和设备信息读取。内核快照合并已用虚拟磁盘验证。Windows 上从源码包独立构建得到的镜像与 R6 成品逐字节一致。真机全量刷写、背屏、触感和 Root 尚未完成验证。
+此前的 R6 在 ARM64 模拟环境中通过 697 项测试，覆盖安装包识别、界面交互、槽位判断和设备信息读取。内核快照合并已用虚拟磁盘验证。这些结果对应此前的参考版本，跨版本打包仍需按具体底包确认兼容性。真机全量刷写、背屏、触感和 Root 尚未完成验证。
 
 - **恢复 Recovery**　在 Bootloader Fastboot 中用 `fastboot getvar current-slot` 核对槽位，再将同版本原厂 `vendor_boot` 恢复到受影响的槽位。
 - **撤销 Root 或切换框架**　在当前框架页选择「从备份恢复原厂镜像」，写回同槽位、同版本的原厂 `init_boot`。若无法进入 Recovery，请使用电脑上保留的原厂备份。单独恢复 `vendor_boot` 不会撤销 Root。

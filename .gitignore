@@ -1,4 +1,5 @@
 target/
+/root-assets/
 vendor_boot/
 .idea/
 .vscode/

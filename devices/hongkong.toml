@@ -1,4 +1,4 @@
-# Xiaomi 18 Pro, China. Based on the stock OS4.0.37.0.XFRCNXM images.
+# Xiaomi 18 Pro, China. The packer records the actual vendor_boot build in the image.
 # The primary digitizer is selected by name, independent of event order.
 [device]
 codename = "hongkong"
@@ -69,10 +69,3 @@ strength = { lightest = 0.20, strongest = 0.50 }
 
 [update]
 server = "https://update.miui.com/updates/miotaV3.php"
-
-# The packer checks this independently of the OTA query version.
-[image_base]
-version = "OS4.0.37.0.XFRCNXM"
-track = "stable"
-partition = "vendor_boot"
-sha256 = "43c844506bebb2919e91fda7971ffb2d76fd407b792e75ef46251cbe3125ac56"

@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from root_assets import ASSETS, checked
+from vendor_boot import PARTITION_SIZE, build_id, check_original, stock_metadata
 
 PAGE = 4096
 AVB_MAGIC = b"AVBf"
@@ -96,6 +97,8 @@ def lz4_legacy(data):
             raise ValueError("the last block has no length before it")
         size = struct.unpack_from("<I", data, i)[0]
         i += 4
+        if size == 0 and i == len(data):
+            break
         # A block stored as it is has the top bit set, as the kernel reads it.
         stored = bool(size & 0x8000_0000)
         size &= 0x7FFF_FFFF
@@ -182,50 +185,42 @@ def require(ok, message):
 
 def layout(img):
     """Return everything that must be invariant, and the decoded recovery files."""
-    require(len(img) == 128 << 20 and img[:8] == b"VNDRBOOT", "wrong size or image type")
+    require(len(img) == PARTITION_SIZE and img[:8] == b"VNDRBOOT", "wrong size or image type")
     require(struct.unpack_from("<II", img, 8) == (4, PAGE), "expected vendor_boot v4")
     def page(n):
         return (n + PAGE - 1) & -PAGE
     size, = struct.unpack_from("<I", img, 24)
     h, dt = struct.unpack_from("<II", img, 2096)
     ts, count, step, bc = struct.unpack_from("<IIII", img, 2112)
-    require(h == 2128 and count == 3 and step == 108 and ts == count * step, "unexpected header or table")
+    require(h == 2128 and count > 0 and step == 108 and ts == count * step, "unexpected header or table")
     d = PAGE + page(size)
     t = d + page(dt)
     b = t + page(ts)
     require(img[-64:-60] == AVB_MAGIC, "no AVB footer")
     length, offset, n = struct.unpack_from(">QQQ", img, len(img) - 52)
     require(length == offset == page(b + bc) and offset + n <= len(img) - PAGE, "invalid body length")
-    vb = bytearray(img[offset:offset+n])
-    require(vb[:4] == b"AVB0" and struct.unpack_from(">I", vb, 28)[0] == 0, "unexpected AVB metadata")
-    pos = 256 + struct.unpack_from(">Q", vb, 96)[0]
-    require(struct.unpack_from(">Q", vb, pos)[0] == 2, "first descriptor must be a hash")
-    sz, alg, ns, ss, ds = struct.unpack_from(">Q32sIII", vb, pos + 16)
-    begin = pos + 132
-    dig = begin + ns + ss
-    require(sz == length and alg.rstrip(b"\0") == b"sha256" and ds == 32, "unexpected hash fields")
-    require(vb[begin:begin+ns] == b"vendor_boot", "wrong AVB partition")
-    check = hashlib.sha256(vb[begin+ns:dig])
-    check.update(memoryview(img)[:length])
-    require(check.digest() == vb[dig:dig+ds], "AVB digest mismatch")
-    vb[dig:dig+ds] = bytes(ds)
-    vb[pos+16:pos+24] = bytes(8)
+    vb, (size_at, digest_at, _) = stock_metadata(img)
+    vb[digest_at:digest_at+32] = bytes(32)
+    vb[size_at:size_at+8] = bytes(8)
     for left, right in [(h, PAGE), (PAGE+size, d), (d+dt, t), (t+ts, b), (b+bc, offset), (offset+n, len(img)-64)]:
-        require(not any(img[left:right]), "unexpected bytes in image padding")
+        require(img.count(b"\0", left, right) == right - left, "unexpected bytes in image padding")
     fixed = [img[:24], img[28:h], img[d:d+dt], img[b:b+bc], vb, img[-64:-52], img[-36:]]
     cursor = 0
-    for i, expected in enumerate((1, 2, 0)):
+    entries = None
+    for i in range(count):
         row = t + i * step
         length, start, kind = struct.unpack_from("<III", img, row)
-        require(start == cursor and kind == expected and start + length <= size, "unexpected ramdisk layout")
+        require(start == cursor and length and start + length <= size, "unexpected ramdisk layout")
         cursor += length
         fixed.append(img[row+8:row+step])
         data = img[PAGE+start:PAGE+cursor]
         if kind == 2:
+            require(entries is None, "multiple recovery fragments")
             entries = newc_entries(lz4_legacy(data))
         else:
             fixed.append(data)
     require(cursor == size, "unaccounted ramdisk bytes")
+    require(entries is not None, "no recovery fragment")
     files = {e.name: e for e in entries}
     require(len(entries) == len(files), "duplicate cpio entries")
     return fixed, files
@@ -235,8 +230,9 @@ def verify(stock, image, config):
     cfg = tomllib.loads(config.read_text(encoding="utf-8"))
     require(cfg["device"]["codename"] == "hongkong", "unexpected codename")
     source = stock.read_bytes()
-    require(hashlib.sha256(source).hexdigest() == cfg["image_base"]["sha256"], "stock SHA-256 mismatch")
+    source_hash = hashlib.sha256(source).hexdigest()
     before, original = layout(source)
+    check_original(original, original[PROP_DEFAULT].data)
     del source
     raw = image.read_bytes()
     after, files = layout(raw)
@@ -255,7 +251,15 @@ def verify(stock, image, config):
         require((files[key].mode, files[key].data) == (old.mode, old.data), "changed stock file: " + key)
     for key in commands:
         require(files[key].is_link() and files[key].data == b"recovery", "invalid command link: " + key)
-    require(files["skyward/device.toml"].data == config.read_bytes(), "embedded configuration mismatch")
+    embedded = tomllib.loads(files["skyward/device.toml"].data.decode("utf-8"))
+    base = embedded.pop("image_base")
+    require(embedded == cfg, "embedded configuration mismatch")
+    require(base["partition"] == "vendor_boot" and base["sha256"] == source_hash,
+            "image was not packed from the supplied vendor_boot.img")
+    # R6 recorded the full OTA label, which may differ from the recovery build ID.
+    if "track" not in base:
+        require(base["version"] == build_id(original[PROP_DEFAULT].data), "stock build ID mismatch")
+    print("OK  Stock vendor_boot SHA-256", source_hash)
     for name in ("MiSansVF.ttf", "KirkMono-Regular.ttf", "KirkMono-OFL.txt"):
         require(files["skyward/" + name].data == (ROOT / "resources/fonts" / name).read_bytes(), "font mismatch")
     for name, path in [("system/etc/init/skyward-mtp.rc", "mtp.rc"), ("system/etc/task_profiles.json", "task_profiles.json")]:
@@ -312,5 +316,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         verify(args.stock, args.image, args.config)
-    except (ValueError, KeyError, IndexError, struct.error, OSError) as error:
+    except (ValueError, KeyError, IndexError, TypeError, struct.error, OSError) as error:
         sys.exit("verification failed: " + str(error))
